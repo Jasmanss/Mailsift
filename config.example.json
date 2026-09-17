@@ -1,0 +1,5 @@
+{
+  "gb_sender": "GB_Robot_Sender_Name",
+  "asrs_sender": "ASRS_Robot_Sender_Name",
+  "publish_dir": "\\\\fileserver\\Shared\\Team Folder\\Robot Reports"
+}

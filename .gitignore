@@ -1,0 +1,13 @@
+# Generated reports and logs - these hold real production numbers
+*.xlsx
+run_log.txt
+
+# Local site settings: sender names and internal shared-drive path
+config.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Office lock files
+~$*
