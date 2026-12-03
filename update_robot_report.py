@@ -599,6 +599,26 @@ def sync_setup_backup(warn):
         warn.append(f"could not refresh setup backup: {exc}")
 
 
+def share_reachable(timeout=3.0):
+    """Is the file server up?
+
+    Touching a path on an unreachable server can block for minutes on SMB
+    timeouts, stalling the whole refresh - so probe the host's SMB port
+    with a short timeout first. Off the corporate network or VPN this
+    fails fast instead of hanging."""
+    if PUBLISH_DIR is None:
+        return False
+    host = PUBLISH_DIR.as_posix().lstrip("/").split("/")[0]
+    if not host:
+        return False
+    import socket
+    try:
+        with socket.create_connection((host, 445), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def publish_to_share(warn):
     """Copy the finished report to the shared drive, read-only.
 
@@ -611,8 +631,12 @@ def publish_to_share(warn):
     import stat
     dest = PUBLISH_DIR / XLSX.name
     try:
+        if not share_reachable():
+            warn.append("file server not reachable (off network or VPN?) - "
+                        "team copy not updated; local report is current")
+            return None
         if not PUBLISH_DIR.exists():
-            warn.append(f"share not reachable: {PUBLISH_DIR}")
+            warn.append(f"share reachable but folder missing: {PUBLISH_DIR}")
             return None
         if dest.exists():
             os.chmod(dest, stat.S_IWRITE)

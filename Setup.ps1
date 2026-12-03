@@ -67,6 +67,12 @@ $action = New-ScheduledTaskAction -Execute $python `
     -Argument "`"$script`" --auto" -WorkingDirectory $folder
 
 $daily = New-ScheduledTaskTrigger -Daily -At 7:00AM
+# New-ScheduledTaskTrigger stamps the current UTC offset onto the start
+# time, which pins the task to a fixed UTC instant - so after a daylight
+# saving change it fires an hour early (7:00 AM EDT becomes 6:00 AM EST,
+# ahead of the 6:01 AM C-shift email). Strip the offset so Task Scheduler
+# treats it as floating local time and follows DST.
+$daily.StartBoundary = (Get-Date -Hour 7 -Minute 0 -Second 0).ToString("yyyy-MM-ddTHH:mm:ss")
 
 # fires ~2 min after the laptop is unlocked, so a night spent asleep
 # through the 7 AM trigger still gets caught up
