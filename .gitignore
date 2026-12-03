@@ -2,8 +2,11 @@
 *.xlsx
 run_log.txt
 
-# Local site settings: sender names and internal shared-drive path
+# Local site settings: sender names, share path, alert address
 config.json
+
+# Throttle state for failure alert emails
+alert_state.json
 
 # Python
 __pycache__/

@@ -53,6 +53,12 @@ ASRS_SENDER = CONFIG["asrs_sender"]
 # that is overwritten on every refresh. Leave empty to stop publishing.
 PUBLISH_DIR = Path(CONFIG["publish_dir"]) if CONFIG.get("publish_dir") else None
 
+# Where to send a heads-up when the team copy cannot be updated. Leave
+# empty to disable. Throttled so one ongoing problem sends one message
+# per ALERT_EVERY_HOURS, not one per run.
+ALERT_EMAIL = CONFIG.get("alert_email", "")
+ALERT_EVERY_HOURS = 24
+
 
 def log_line(msg):
     print(msg)
@@ -256,21 +262,34 @@ def fetch_emails():
         except Exception:
             pass
         time.sleep(60)
-    inbox = ns.GetDefaultFolder(6)
     found = {"GB": [], "ASRS": []}
-    for item in inbox.Items:
-        try:
-            if item.Class != 43:  # MailItem
+    # Scan the Inbox AND every folder beneath it, so an Outlook rule that
+    # files the reports into a subfolder does not silently starve the
+    # report - which would look exactly like "no new emails today".
+    for folder in walk_folders(ns.GetDefaultFolder(6)):
+        for item in folder.Items:
+            try:
+                if item.Class != 43:  # MailItem
+                    continue
+                sender = f"{item.SenderName} {item.SenderEmailAddress}"
+                body = item.Body
+            except Exception:
                 continue
-            sender = f"{item.SenderName} {item.SenderEmailAddress}"
-            body = item.Body
-        except Exception:
-            continue
-        if GB_SENDER.lower() in sender.lower():
-            found["GB"].append(body)
-        elif ASRS_SENDER.lower() in sender.lower():
-            found["ASRS"].append(body)
+            if GB_SENDER.lower() in sender.lower():
+                found["GB"].append(body)
+            elif ASRS_SENDER.lower() in sender.lower():
+                found["ASRS"].append(body)
     return found
+
+
+def walk_folders(folder):
+    yield folder
+    try:
+        subfolders = list(folder.Folders)
+    except Exception:
+        return
+    for sub in subfolders:
+        yield from walk_folders(sub)
 
 
 # ------------------------------------------------------- existing workbook
@@ -599,6 +618,44 @@ def sync_setup_backup(warn):
         warn.append(f"could not refresh setup backup: {exc}")
 
 
+ALERT_STATE = BASE / "alert_state.json"
+
+
+def send_alert(subject, body):
+    """Email the configured address when something needs attention.
+
+    Throttled to one message per ALERT_EVERY_HOURS per subject, so a
+    problem that persists for weeks (an expired password, say) does not
+    produce a message on every single run."""
+    if not ALERT_EMAIL:
+        return
+    now = dt.datetime.now()
+    try:
+        state = json.loads(ALERT_STATE.read_text()) if ALERT_STATE.exists() else {}
+    except Exception:
+        state = {}
+    last = state.get(subject)
+    if last:
+        try:
+            if now - dt.datetime.fromisoformat(last) < dt.timedelta(
+                    hours=ALERT_EVERY_HOURS):
+                return
+        except ValueError:
+            pass
+    try:
+        import win32com.client
+        mail = win32com.client.Dispatch("Outlook.Application").CreateItem(0)
+        mail.To = ALERT_EMAIL
+        mail.Subject = f"Robot report: {subject}"
+        mail.Body = body
+        mail.Send()
+        state[subject] = now.isoformat()
+        ALERT_STATE.write_text(json.dumps(state, indent=2))
+        print(f"  alert emailed to {ALERT_EMAIL}")
+    except Exception as exc:
+        print(f"  could not send alert email: {exc}")
+
+
 def share_reachable(timeout=3.0):
     """Is the file server up?
 
@@ -726,6 +783,19 @@ def main():
     if not problems:
         print("Publishing team copy...")
         published = publish_to_share(warn)
+        if published is None and PUBLISH_DIR is not None:
+            send_alert(
+                "team copy not updating",
+                "The robot report refreshed fine on your laptop, but the "
+                "copy on the shared drive could not be updated - so your "
+                "team is looking at stale numbers.\n\n"
+                f"Target: {PUBLISH_DIR}\n"
+                f"Reason: {warn[-1] if warn else 'unknown'}\n\n"
+                "Most common cause: your Windows password expired, so the "
+                "file server rejects the connection. Press Ctrl+Alt+Del and "
+                "change your password, then run 'Update Robot Report.bat'.\n\n"
+                "Your local report and the emails are unaffected; nothing "
+                "is lost. This alert repeats at most once a day.")
 
     for w in warn:
         log_line(f"  WARNING: {w}")
